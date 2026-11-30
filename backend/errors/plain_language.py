@@ -15,6 +15,41 @@ class UserFacingError(Exception):
     """
 
 
+# What DeepSeek and Anthropic say when the account has no money left, and
+# when the key itself is refused. Both used to surface as "Something didn't
+# go as planned", which gave the user no way to fix it.
+_OUT_OF_CREDIT = (
+    "insufficient balance", "insufficient_balance", "insufficient_quota",
+    "credit balance is too low", "payment required",
+)
+_KEY_REFUSED = (
+    "authentication fails", "authentication_error", "invalid api key",
+    "invalid_api_key", "incorrect api key", "invalid x-api-key",
+)
+# HTTP status codes as whole words ("Error code: 402"), never inside a path.
+_CODE_402 = re.compile(r"\b(?:error code|status(?: code)?)\W*402\b")
+_CODE_401 = re.compile(r"\b(?:error code|status(?: code)?)\W*401\b")
+
+
+def ai_account_problem(error_str: str) -> dict | None:
+    """A plain explanation when the AI account is empty or its key refused."""
+    err = str(error_str).lower()
+    if any(marker in err for marker in _OUT_OF_CREDIT) or _CODE_402.search(err):
+        return {
+            "what_happened": "Your AI account has run out of credit.",
+            "what_to_do": (
+                "Top up your DeepSeek or Claude account, or add a key for the other one "
+                "in Settings, under Connections. TORCH switches to it on its own."
+            ),
+        }
+    if any(marker in err for marker in _KEY_REFUSED) or _CODE_401.search(err):
+        return {
+            "what_happened": "Your AI key wasn't accepted.",
+            "what_to_do": "Check the key in Settings, under Connections, or paste a new one.",
+        }
+    return None
+
+
 def translate_error(error_str: str) -> dict:
     """
     Translates a raw exception or error message into user-friendly terms.
@@ -76,7 +111,14 @@ def translate_error(error_str: str) -> dict:
             "what_to_do": "Nothing is wrong on your side — try again in a moment."
         }
 
-    # 4b. API Key/Quota issues
+    # 4b. The user's AI account itself: out of credit, or the key refused.
+    # Checked before the quota branch: DeepSeek's "Insufficient Balance" and
+    # OpenAI-style "insufficient_quota" mean "top up", not "wait a minute".
+    account = ai_account_problem(err)
+    if account:
+        return account
+
+    # 4c. API Key/Quota issues
     # Quota is worth separating from a bad key: one is a plan limit the user
     # can lift, the other is a setting they can correct, and "check your
     # settings" is useless advice for the first.

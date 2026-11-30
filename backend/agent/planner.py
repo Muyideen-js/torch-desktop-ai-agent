@@ -163,12 +163,14 @@ def validate_plan(raw_steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             # This plan is sent to the UI before execution starts, so the error
             # has to be readable now — not only once the executor reaches it.
             step["error"] = translate_error("Unknown tool")["what_happened"]
+            step["error_is_plain"] = True
 
         blocked_by = _disabled_capability(tool)
         if blocked_by:
             logger.info(f"Tool {tool} blocked: {blocked_by} capability is disabled")
             step["tool"] = tool = "error"
             step["error"] = CAPABILITY_REFUSALS[blocked_by]
+            step["error_is_plain"] = True
 
         tool_args = step.get("args", {})
 
@@ -191,6 +193,10 @@ def validate_plan(raw_steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "requires_approval": requires_approval,
             "result": None,
             "error": step.get("error"),
+            # Already written for the user (brain.py, the refusals above). Kept
+            # so nothing translates it a second time: a finished sentence
+            # matches no marker and became "Something didn't go as planned".
+            "error_is_plain": bool(step.get("error_is_plain")),
         }
 
         validated_steps.append(validated_step)

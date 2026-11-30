@@ -16,7 +16,7 @@ import logging
 from typing import Callable, Optional
 
 from config.settings import settings
-from errors.plain_language import UserFacingError
+from errors.plain_language import UserFacingError, ai_account_problem
 
 logger = logging.getLogger("torch.vision_model")
 
@@ -175,6 +175,7 @@ def ask_vision_sync(
     if not names:
         raise VisionUnavailable(NO_KEY_MESSAGE)
 
+    last_error = ""
     for name in names:
         # A service sometimes answers "OK" with nothing in it. That is not an
         # outage, and asking once more nearly always works.
@@ -184,14 +185,20 @@ def ask_vision_sync(
                 reply = ask(system, text, images, media_type)
             except VisionUnavailable:
                 raise
-            except Exception:
+            except Exception as exc:
                 # The raw error names the service and may quote the request;
                 # it goes to the log, never to the chat.
                 logger.warning("Vision request to %s failed", name, exc_info=True)
+                last_error = str(exc)
                 break
             if reply:
                 return reply
             logger.warning(
                 "Vision request to %s returned no text (attempt %d)", name, attempt + 1
             )
+    # An empty account or a refused key is not a connection problem: say which,
+    # so the user knows to top up or fix the key rather than check their wifi.
+    account = ai_account_problem(last_error)
+    if account:
+        raise VisionUnavailable(f"{account['what_happened']} {account['what_to_do']}")
     raise VisionUnavailable(UNREACHABLE_MESSAGE)

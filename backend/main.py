@@ -1642,11 +1642,28 @@ async def process_command(
             )
             return
         
-        # A plan that is only an error is not something TORCH is "on it" for.
-        # Saying "On it. The AI service is busy right now." announces a start
-        # and a failure in one breath.
+        # A plan that is only an error is one message, said once. It used to be
+        # sent as the opening reply, then run as a failed step, then repeated
+        # in the "I couldn't finish that" recap: the same words three times.
         if len(validated_steps) == 1 and validated_steps[0].get("tool") == "error":
-            natural_response = step_labels[0]
+            executor.finish_planning(client_id, planning_id)
+            failed = validated_steps[0]
+            if failed.get("error_is_plain") and failed.get("error"):
+                natural_response = str(failed["error"])
+            else:
+                plain = translate_error(str(failed.get("error") or failed.get("label") or ""))
+                natural_response = f"{plain['what_happened']} {plain['what_to_do']}"
+            response_msg = create_response_message(natural_response, [])
+            await ws_manager.send_agent_response(response_msg, client_id)
+            await ws_manager.send_status("idle", client_id)
+            await _send_task_outcome(client_id, request_id, "failed", natural_response)
+            ConversationContext.add_exchange(
+                client_id=client_id,
+                user_command=command,
+                reply_summary=natural_response,
+                step_results=[]
+            )
+            return
         else:
             # No preamble: the step list itself shows what TORCH is doing.
             # "Here's my plan." / "On it. ..." only restated the first row
